@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 
 // ─── DATA ────────────────────────────────────────────────────────────────────
 
@@ -206,75 +206,145 @@ const TIPS = [
   }
 ];
 
-// ─── THEME CONFIG ────────────────────────────────────────────────────────────
+// ─── THEME CONFIG ─────────────────────────────────────────────────────────────
 
 const themes = {
   light: {
-    bg: "#F4F1EB",
-    surface: "#FFFFFF",
-    surfaceAlt: "#F8F6F0",
-    border: "#E4E0D5",
-    borderLight: "#EDE9E0",
-    text: "#1C1A16",
-    textMuted: "#6B6860",
-    textSubtle: "#9E9C97",
-    green: "#3B7A1A",
-    greenBg: "#EBF4E3",
-    greenMid: "#C5E0A8",
-    blue: "#1A5FAA",
-    blueBg: "#E6F0FA",
-    amber: "#B8700F",
-    amberBg: "#FDF0DC",
-    coral: "#A33A1A",
-    coralBg: "#FAECE5",
-    teal: "#0E6B54",
-    tealBg: "#E0F4EE",
+    bg: "#F4F1EB", surface: "#FFFFFF", surfaceAlt: "#F8F6F0",
+    border: "#E4E0D5", borderLight: "#EDE9E0",
+    text: "#1C1A16", textMuted: "#6B6860", textSubtle: "#9E9C97",
+    green: "#3B7A1A", greenBg: "#EBF4E3", greenMid: "#C5E0A8",
+    blue: "#1A5FAA", blueBg: "#E6F0FA",
+    amber: "#B8700F", amberBg: "#FDF0DC",
+    coral: "#A33A1A", coralBg: "#FAECE5",
+    teal: "#0E6B54", tealBg: "#E0F4EE",
     shadow: "0 1px 3px rgba(0,0,0,0.08), 0 4px 12px rgba(0,0,0,0.05)",
     shadowCard: "0 2px 8px rgba(0,0,0,0.07)",
   },
   dark: {
-    bg: "#0F1009",
-    surface: "#191C12",
-    surfaceAlt: "#1F2318",
-    border: "#2E3222",
-    borderLight: "#252918",
-    text: "#E8E5DC",
-    textMuted: "#9A9A8A",
-    textSubtle: "#6A6A5A",
-    green: "#7EC850",
-    greenBg: "#1A2A0E",
-    greenMid: "#2A4A18",
-    blue: "#6BAEE8",
-    blueBg: "#0E1E30",
-    amber: "#E8A84A",
-    amberBg: "#281A06",
-    coral: "#E87055",
-    coralBg: "#2A1008",
-    teal: "#4EC8A8",
-    tealBg: "#081E18",
+    bg: "#0F1009", surface: "#191C12", surfaceAlt: "#1F2318",
+    border: "#2E3222", borderLight: "#252918",
+    text: "#E8E5DC", textMuted: "#9A9A8A", textSubtle: "#6A6A5A",
+    green: "#7EC850", greenBg: "#1A2A0E", greenMid: "#2A4A18",
+    blue: "#6BAEE8", blueBg: "#0E1E30",
+    amber: "#E8A84A", amberBg: "#281A06",
+    coral: "#E87055", coralBg: "#2A1008",
+    teal: "#4EC8A8", tealBg: "#081E18",
     shadow: "0 1px 3px rgba(0,0,0,0.3), 0 4px 12px rgba(0,0,0,0.2)",
     shadowCard: "0 2px 8px rgba(0,0,0,0.3)",
   }
 };
 
-// ─── MEAL ICON ───────────────────────────────────────────────────────────────
+// ─── PWA HOOKS ────────────────────────────────────────────────────────────────
+
+/**
+ * usePWAInstall — captures the beforeinstallprompt event so we can
+ * show a custom "Add to Home Screen" banner at the right moment.
+ */
+function usePWAInstall() {
+  const [installPrompt, setInstallPrompt] = useState(null);
+  const [isInstalled, setIsInstalled] = useState(false);
+
+  useEffect(() => {
+    // Already running as installed PWA
+    if (window.matchMedia("(display-mode: standalone)").matches) {
+      setIsInstalled(true);
+      return;
+    }
+
+    const handler = (e) => {
+      e.preventDefault();          // Don't show browser's mini-infobar
+      setInstallPrompt(e);         // Save for later
+    };
+
+    window.addEventListener("beforeinstallprompt", handler);
+
+    window.addEventListener("appinstalled", () => {
+      setIsInstalled(true);
+      setInstallPrompt(null);
+    });
+
+    return () => window.removeEventListener("beforeinstallprompt", handler);
+  }, []);
+
+  const triggerInstall = useCallback(async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    const { outcome } = await installPrompt.userChoice;
+    if (outcome === "accepted") setIsInstalled(true);
+    setInstallPrompt(null);
+  }, [installPrompt]);
+
+  return { installPrompt, isInstalled, triggerInstall };
+}
+
+/**
+ * useOnlineStatus — tracks navigator.onLine and fires on change.
+ */
+function useOnlineStatus() {
+  const [isOnline, setIsOnline] = useState(navigator.onLine);
+
+  useEffect(() => {
+    const on  = () => setIsOnline(true);
+    const off = () => setIsOnline(false);
+    window.addEventListener("online",  on);
+    window.addEventListener("offline", off);
+    return () => {
+      window.removeEventListener("online",  on);
+      window.removeEventListener("offline", off);
+    };
+  }, []);
+
+  return isOnline;
+}
+
+/**
+ * usePWAUpdate — listens for the custom event fired by the SW registration
+ * in index.html when a new service worker is waiting.
+ */
+function usePWAUpdate() {
+  const [updateAvailable, setUpdateAvailable] = useState(false);
+
+  useEffect(() => {
+    const handler = () => setUpdateAvailable(true);
+    window.addEventListener("pwa-update-available", handler);
+    return () => window.removeEventListener("pwa-update-available", handler);
+  }, []);
+
+  const applyUpdate = useCallback(() => {
+    // Tell the waiting SW to skip waiting, then reload
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.getRegistration().then((reg) => {
+        if (reg?.waiting) {
+          reg.waiting.postMessage({ type: "SKIP_WAITING" });
+          reg.waiting.addEventListener("statechange", (e) => {
+            if (e.target.state === "activated") window.location.reload();
+          });
+        } else {
+          window.location.reload();
+        }
+      });
+    } else {
+      window.location.reload();
+    }
+  }, []);
+
+  return { updateAvailable, applyUpdate };
+}
+
+// ─── SUB-COMPONENTS ───────────────────────────────────────────────────────────
 
 function mealIcon(type) {
   if (type === "breakfast") return "🌅";
-  if (type === "lunch") return "☀️";
+  if (type === "lunch")     return "☀️";
   return "🌙";
 }
 
-// ─── COMPONENTS ─────────────────────────────────────────────────────────────
-
-function MacroCard({ label, value, unit, color, bg, t }) {
+function MacroCard({ label, value, unit, color, t }) {
   return (
     <div style={{
-      background: t.surface,
-      border: `1px solid ${t.border}`,
-      borderRadius: 12,
-      padding: "14px 16px",
-      boxShadow: t.shadowCard,
+      background: t.surface, border: `1px solid ${t.border}`,
+      borderRadius: 12, padding: "14px 16px", boxShadow: t.shadowCard,
     }}>
       <div style={{ fontSize: 10, color: t.textMuted, textTransform: "uppercase", letterSpacing: "0.6px", marginBottom: 6, fontWeight: 600 }}>{label}</div>
       <div style={{ fontSize: 24, fontWeight: 700, color, fontFamily: "'Georgia', serif" }}>
@@ -286,44 +356,29 @@ function MacroCard({ label, value, unit, color, bg, t }) {
 
 function MealBlock({ meal, t }) {
   const typeColor = meal.type === "breakfast" ? t.amber : meal.type === "lunch" ? t.green : t.blue;
-  const typeBg = meal.type === "breakfast" ? t.amberBg : meal.type === "lunch" ? t.greenBg : t.blueBg;
+  const typeBg    = meal.type === "breakfast" ? t.amberBg : meal.type === "lunch" ? t.greenBg : t.blueBg;
   return (
-    <div style={{
-      background: t.surfaceAlt,
-      borderRadius: 10,
-      padding: "14px 15px",
-      border: `1px solid ${t.borderLight}`,
-    }}>
+    <div style={{ background: t.surfaceAlt, borderRadius: 10, padding: "14px 15px", border: `1px solid ${t.borderLight}` }}>
       <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}>
         <span style={{ fontSize: 14 }}>{mealIcon(meal.type)}</span>
-        <span style={{
-          fontSize: 10, fontWeight: 700, textTransform: "uppercase",
-          letterSpacing: "0.7px", color: typeColor,
-          background: typeBg, borderRadius: 20, padding: "2px 9px"
-        }}>
+        <span style={{ fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.7px", color: typeColor, background: typeBg, borderRadius: 20, padding: "2px 9px" }}>
           {meal.type.charAt(0).toUpperCase() + meal.type.slice(1)}
         </span>
       </div>
       <div style={{ fontSize: 14, fontWeight: 700, color: t.text, marginBottom: 7, lineHeight: 1.3 }}>{meal.name}</div>
       <div style={{ fontSize: 12, color: t.textMuted, marginBottom: 10, lineHeight: 1.8 }}>{meal.ingredients}</div>
-      <div style={{
-        fontSize: 11.5, background: t.surface, borderRadius: 8, padding: "8px 10px",
-        color: t.textMuted, borderLeft: `3px solid ${t.greenMid}`, lineHeight: 1.6
-      }}>
+      <div style={{ fontSize: 11.5, background: t.surface, borderRadius: 8, padding: "8px 10px", color: t.textMuted, borderLeft: `3px solid ${t.greenMid}`, lineHeight: 1.6 }}>
         <div style={{ fontSize: 10, fontWeight: 700, color: t.green, textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 3 }}>Prep</div>
         {meal.prep}
       </div>
       <div style={{ display: "flex", gap: 5, flexWrap: "wrap", marginTop: 10 }}>
         {[
-          { label: `~${meal.cal} kcal`, bg: t.greenBg, color: t.green },
-          { label: `P: ${meal.pro}g`, bg: t.blueBg, color: t.blue },
-          { label: `C: ${meal.carb}g`, bg: t.amberBg, color: t.amber },
-          { label: `F: ${meal.fat}g`, bg: t.coralBg, color: t.coral },
+          { label: `~${meal.cal} kcal`, color: t.green, bg: t.greenBg },
+          { label: `P: ${meal.pro}g`,   color: t.blue,  bg: t.blueBg  },
+          { label: `C: ${meal.carb}g`,  color: t.amber, bg: t.amberBg },
+          { label: `F: ${meal.fat}g`,   color: t.coral, bg: t.coralBg },
         ].map(b => (
-          <span key={b.label} style={{
-            fontSize: 10.5, padding: "2px 8px", borderRadius: 10, fontWeight: 600,
-            background: b.bg, color: b.color
-          }}>{b.label}</span>
+          <span key={b.label} style={{ fontSize: 10.5, padding: "2px 8px", borderRadius: 10, fontWeight: 600, background: b.bg, color: b.color }}>{b.label}</span>
         ))}
       </div>
     </div>
@@ -336,21 +391,14 @@ function DayCard({ dayData, t }) {
   const totalPro = dayData.meals.reduce((s, m) => s + m.pro, 0);
 
   return (
-    <div style={{
-      border: `1px solid ${t.border}`,
-      borderRadius: 12,
-      overflow: "hidden",
-      boxShadow: t.shadowCard,
-      transition: "box-shadow 0.2s",
-    }}>
+    <div style={{ border: `1px solid ${t.border}`, borderRadius: 12, overflow: "hidden", boxShadow: t.shadowCard }}>
       <div
         onClick={() => setOpen(o => !o)}
         style={{
           display: "flex", alignItems: "center", justifyContent: "space-between",
           padding: "13px 16px", cursor: "pointer",
           background: open ? t.greenBg : t.surfaceAlt,
-          transition: "background 0.2s",
-          userSelect: "none",
+          transition: "background 0.2s", userSelect: "none",
         }}
       >
         <div>
@@ -366,22 +414,11 @@ function DayCard({ dayData, t }) {
             <div style={{ fontSize: 12, fontWeight: 700, color: t.green }}>{totalCal} kcal</div>
             <div style={{ fontSize: 10.5, color: t.textSubtle }}>P: {totalPro}g</div>
           </div>
-          <span style={{
-            fontSize: 18, color: t.textSubtle,
-            transform: open ? "rotate(180deg)" : "rotate(0deg)",
-            transition: "transform 0.25s", display: "inline-block", lineHeight: 1
-          }}>▾</span>
+          <span style={{ fontSize: 18, color: t.textSubtle, transform: open ? "rotate(180deg)" : "rotate(0deg)", transition: "transform 0.25s", display: "inline-block", lineHeight: 1 }}>▾</span>
         </div>
       </div>
       {open && (
-        <div style={{
-          padding: "14px",
-          borderTop: `1px solid ${t.border}`,
-          background: t.surface,
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
-          gap: 12,
-        }}>
+        <div style={{ padding: "14px", borderTop: `1px solid ${t.border}`, background: t.surface, display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 12 }}>
           {dayData.meals.map(m => <MealBlock key={m.type} meal={m} t={t} />)}
         </div>
       )}
@@ -391,20 +428,8 @@ function DayCard({ dayData, t }) {
 
 function SectionCard({ icon, title, children, t }) {
   return (
-    <div style={{
-      background: t.surface,
-      border: `1px solid ${t.border}`,
-      borderRadius: 14,
-      marginBottom: "1.5rem",
-      overflow: "hidden",
-      boxShadow: t.shadow,
-    }}>
-      <div style={{
-        display: "flex", alignItems: "center", gap: 10,
-        padding: "14px 20px",
-        borderBottom: `1px solid ${t.borderLight}`,
-        background: t.surfaceAlt,
-      }}>
+    <div style={{ background: t.surface, border: `1px solid ${t.border}`, borderRadius: 14, marginBottom: "1.5rem", overflow: "hidden", boxShadow: t.shadow }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "14px 20px", borderBottom: `1px solid ${t.borderLight}`, background: t.surfaceAlt }}>
         <span style={{ fontSize: 20 }}>{icon}</span>
         <h2 style={{ fontSize: 15, fontWeight: 700, color: t.text, margin: 0, letterSpacing: "-0.2px" }}>{title}</h2>
       </div>
@@ -413,23 +438,127 @@ function SectionCard({ icon, title, children, t }) {
   );
 }
 
-// ─── MAIN APP ────────────────────────────────────────────────────────────────
+// ─── PWA BANNERS ──────────────────────────────────────────────────────────────
+
+/** Offline / Online notification strip */
+function OfflineBanner({ isOnline, t }) {
+  const [visible, setVisible] = useState(false);
+  const [wasOffline, setWasOffline] = useState(false);
+
+  useEffect(() => {
+    if (!isOnline) {
+      setWasOffline(true);
+      setVisible(true);
+    } else if (wasOffline) {
+      // Back online — show brief "you're back" message then hide
+      setVisible(true);
+      const timer = setTimeout(() => setVisible(false), 3000);
+      return () => clearTimeout(timer);
+    }
+  }, [isOnline, wasOffline]);
+
+  if (!visible) return null;
+
+  const bg    = isOnline ? t.greenBg : t.amberBg;
+  const color = isOnline ? t.green   : t.amber;
+  const icon  = isOnline ? "✅"       : "📵";
+  const msg   = isOnline ? "You're back online!" : "You're offline — plan is fully available.";
+
+  return (
+    <div style={{
+      position: "fixed", bottom: 16, left: "50%", transform: "translateX(-50%)",
+      zIndex: 9999, background: bg, color, border: `1px solid ${color}`,
+      borderRadius: 30, padding: "10px 20px", fontSize: 13, fontWeight: 600,
+      boxShadow: "0 4px 20px rgba(0,0,0,0.15)",
+      display: "flex", alignItems: "center", gap: 8,
+      animation: "slideUp 0.3s ease",
+    }}>
+      <span>{icon}</span> {msg}
+    </div>
+  );
+}
+
+/** Install prompt banner */
+function InstallBanner({ installPrompt, triggerInstall, t }) {
+  const [dismissed, setDismissed] = useState(false);
+
+  if (!installPrompt || dismissed) return null;
+
+  return (
+    <div style={{
+      position: "fixed", bottom: 20, left: "50%", transform: "translateX(-50%)",
+      zIndex: 9998, background: t.surface, border: `1px solid ${t.border}`,
+      borderRadius: 16, padding: "14px 18px", fontSize: 13,
+      boxShadow: "0 8px 30px rgba(0,0,0,0.15)",
+      display: "flex", alignItems: "center", gap: 12,
+      maxWidth: "calc(100vw - 32px)", width: 380,
+    }}>
+      <span style={{ fontSize: 26 }}>🌿</span>
+      <div style={{ flex: 1 }}>
+        <div style={{ fontWeight: 700, color: t.text, marginBottom: 3 }}>Add to Home Screen</div>
+        <div style={{ color: t.textMuted, fontSize: 12 }}>Install for offline access & a native app feel</div>
+      </div>
+      <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
+        <button
+          onClick={() => setDismissed(true)}
+          style={{ background: "transparent", border: `1px solid ${t.border}`, borderRadius: 8, padding: "6px 12px", cursor: "pointer", fontSize: 12, color: t.textMuted, fontFamily: "inherit" }}
+        >Not now</button>
+        <button
+          onClick={triggerInstall}
+          style={{ background: t.green, border: "none", borderRadius: 8, padding: "6px 14px", cursor: "pointer", fontSize: 12, color: "#fff", fontWeight: 600, fontFamily: "inherit" }}
+        >Install</button>
+      </div>
+    </div>
+  );
+}
+
+/** Update available banner */
+function UpdateBanner({ updateAvailable, applyUpdate, t }) {
+  if (!updateAvailable) return null;
+  return (
+    <div style={{
+      position: "fixed", top: 70, left: "50%", transform: "translateX(-50%)",
+      zIndex: 9997, background: t.blueBg, border: `1px solid ${t.blue}`,
+      borderRadius: 30, padding: "10px 18px", fontSize: 12, fontWeight: 600,
+      color: t.blue, boxShadow: "0 4px 20px rgba(0,0,0,0.12)",
+      display: "flex", alignItems: "center", gap: 10,
+    }}>
+      🔄 New version available —{" "}
+      <button
+        onClick={applyUpdate}
+        style={{ background: t.blue, color: "#fff", border: "none", borderRadius: 20, padding: "4px 12px", cursor: "pointer", fontSize: 12, fontWeight: 600, fontFamily: "inherit" }}
+      >Update now</button>
+    </div>
+  );
+}
+
+// ─── MAIN APP ─────────────────────────────────────────────────────────────────
 
 export default function DietPlanApp() {
-  const [dark, setDark] = useState(() => {
-    if (typeof window !== "undefined") {
-      return window.matchMedia("(prefers-color-scheme: dark)").matches;
-    }
-    return false;
-  });
+  const [dark, setDark] = useState(() =>
+    typeof window !== "undefined"
+      ? window.matchMedia("(prefers-color-scheme: dark)").matches
+      : false
+  );
   const [activeWeek, setActiveWeek] = useState(1);
+
+  // ── PWA hooks ──
+  const { installPrompt, triggerInstall } = usePWAInstall();
+  const isOnline                          = useOnlineStatus();
+  const { updateAvailable, applyUpdate }  = usePWAUpdate();
 
   const t = themes[dark ? "dark" : "light"];
 
   useEffect(() => {
     document.body.style.background = t.bg;
-    document.body.style.color = t.text;
+    document.body.style.color      = t.text;
   }, [dark, t.bg, t.text]);
+
+  // Update the meta theme-color dynamically when toggling dark mode
+  useEffect(() => {
+    const meta = document.querySelector("meta[name='theme-color']");
+    if (meta) meta.setAttribute("content", dark ? "#0F1009" : "#3B7A1A");
+  }, [dark]);
 
   const weekDays = DAYS.filter(d => {
     const w = WEEKS.find(w => w.num === activeWeek);
@@ -441,12 +570,34 @@ export default function DietPlanApp() {
       background: t.bg, minHeight: "100vh", color: t.text,
       fontFamily: "'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, serif",
       transition: "background 0.3s, color 0.3s",
+      // Safe area insets for notched phones (iPhone, etc.)
+      paddingTop: "env(safe-area-inset-top)",
+      paddingBottom: "env(safe-area-inset-bottom)",
     }}>
-      {/* Topbar */}
+
+      {/* ── Inline keyframe for slideUp animation ─────────────────── */}
+      <style>{`
+        @keyframes slideUp {
+          from { transform: translateX(-50%) translateY(20px); opacity: 0; }
+          to   { transform: translateX(-50%) translateY(0);    opacity: 1; }
+        }
+        * { -webkit-tap-highlight-color: transparent; box-sizing: border-box; }
+        body { margin: 0; }
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: ${t.border}; border-radius: 3px; }
+      `}</style>
+
+      {/* ── PWA Banners ───────────────────────────────────────────── */}
+      <UpdateBanner  updateAvailable={updateAvailable} applyUpdate={applyUpdate}   t={t} />
+      <OfflineBanner isOnline={isOnline}                                            t={t} />
+      <InstallBanner installPrompt={installPrompt} triggerInstall={triggerInstall}  t={t} />
+
+      {/* ── Topbar ────────────────────────────────────────────────── */}
       <div style={{
         position: "sticky", top: 0, zIndex: 100,
-        background: dark ? "rgba(15,16,9,0.9)" : "rgba(244,241,235,0.9)",
-        backdropFilter: "blur(12px)",
+        background: dark ? "rgba(15,16,9,0.92)" : "rgba(244,241,235,0.92)",
+        backdropFilter: "blur(14px)", WebkitBackdropFilter: "blur(14px)",
         borderBottom: `1px solid ${t.border}`,
         padding: "10px 24px",
         display: "flex", alignItems: "center", justifyContent: "space-between",
@@ -454,8 +605,15 @@ export default function DietPlanApp() {
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <span style={{ fontSize: 22 }}>🌿</span>
           <span style={{ fontSize: 15, fontWeight: 700, color: t.green, letterSpacing: "-0.3px" }}>
-            30-Day Fat Loss & Muscle Build
+            30-Day Diet Plan
           </span>
+          {/* Online indicator dot */}
+          <span style={{
+            width: 7, height: 7, borderRadius: "50%",
+            background: isOnline ? "#4CAF50" : "#FF9800",
+            display: "inline-block", flexShrink: 0,
+            boxShadow: isOnline ? "0 0 0 2px rgba(76,175,80,0.25)" : "0 0 0 2px rgba(255,152,0,0.25)",
+          }} title={isOnline ? "Online" : "Offline"} />
         </div>
         <button
           onClick={() => setDark(d => !d)}
@@ -464,29 +622,21 @@ export default function DietPlanApp() {
             borderRadius: 50, padding: "6px 14px", cursor: "pointer",
             fontSize: 13, color: t.textMuted, fontFamily: "inherit",
             display: "flex", alignItems: "center", gap: 6,
-            transition: "all 0.2s",
+            transition: "all 0.2s", WebkitAppearance: "none",
           }}
         >
           {dark ? "☀️ Light" : "🌙 Dark"}
         </button>
       </div>
 
-      <div style={{ maxWidth: 960, margin: "0 auto", padding: "2rem 1rem 5rem" }}>
+      <div style={{ maxWidth: 960, margin: "0 auto", padding: "2rem 1rem 6rem" }}>
 
-        {/* Header */}
+        {/* ── Header ───────────────────────────────────────────────── */}
         <div style={{ textAlign: "center", marginBottom: "2rem" }}>
-          <div style={{
-            display: "inline-block",
-            background: t.greenBg, border: `1px solid ${t.greenMid}`,
-            borderRadius: 30, padding: "4px 16px", marginBottom: 12,
-            fontSize: 12, color: t.green, fontWeight: 600, letterSpacing: "0.5px",
-          }}>
+          <div style={{ display: "inline-block", background: t.greenBg, border: `1px solid ${t.greenMid}`, borderRadius: 30, padding: "4px 16px", marginBottom: 12, fontSize: 12, color: t.green, fontWeight: 600, letterSpacing: "0.5px" }}>
             PERSONALIZED INDIAN DIET PLAN
           </div>
-          <h1 style={{
-            fontSize: "clamp(22px, 4vw, 32px)", fontWeight: 700, color: t.text,
-            margin: "0 0 8px", lineHeight: 1.2, letterSpacing: "-0.5px",
-          }}>
+          <h1 style={{ fontSize: "clamp(22px, 4vw, 32px)", fontWeight: 700, color: t.text, margin: "0 0 8px", lineHeight: 1.2, letterSpacing: "-0.5px" }}>
             30-Day Fat Loss &amp; Muscle Build Plan
           </h1>
           <p style={{ fontSize: 14, color: t.textMuted, margin: 0 }}>
@@ -494,61 +644,40 @@ export default function DietPlanApp() {
           </p>
         </div>
 
-        {/* Macros */}
-        <div style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))",
-          gap: 10, marginBottom: "1.75rem"
-        }}>
-          <MacroCard label="Daily Calories" value="3,840" unit="kcal" color={t.green} bg={t.greenBg} t={t} />
-          <MacroCard label="Protein" value="143" unit="g" color={t.blue} bg={t.blueBg} t={t} />
-          <MacroCard label="Fat" value="112" unit="g" color={t.amber} bg={t.amberBg} t={t} />
-          <MacroCard label="Carbs" value="565" unit="g" color={t.coral} bg={t.coralBg} t={t} />
-          <MacroCard label="Fiber" value="54" unit="g" color={t.teal} bg={t.tealBg} t={t} />
-          <MacroCard label="Water" value="4–5" unit="L/day" color={t.blue} bg={t.blueBg} t={t} />
+        {/* ── Macros ───────────────────────────────────────────────── */}
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: 10, marginBottom: "1.75rem" }}>
+          <MacroCard label="Daily Calories" value="3,840" unit="kcal" color={t.green} t={t} />
+          <MacroCard label="Protein"        value="143"   unit="g"    color={t.blue}  t={t} />
+          <MacroCard label="Fat"            value="112"   unit="g"    color={t.amber} t={t} />
+          <MacroCard label="Carbs"          value="565"   unit="g"    color={t.coral} t={t} />
+          <MacroCard label="Fiber"          value="54"    unit="g"    color={t.teal}  t={t} />
+          <MacroCard label="Water"          value="4–5"   unit="L/day" color={t.blue} t={t} />
         </div>
 
-        {/* Formula */}
+        {/* ── Formula ───────────────────────────────────────────────── */}
         <SectionCard icon="🧮" title="Formula Breakdown" t={t}>
-          <div style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))",
-            gap: 10, fontSize: 13
-          }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))", gap: 10, fontSize: 13 }}>
             {[
               { color: t.green, label: "Calories:", val: "160 × 24 = 3,840 kcal/day" },
-              { color: t.blue, label: "Protein:", val: "75 × 1.9 = 142.5 ≈ 143 g/day" },
-              { color: t.amber, label: "Fat:", val: "160 × 0.7 = 112 g/day" },
-              { color: t.teal, label: "Fiber:", val: "(3840÷1000) × 14 = 53.76 ≈ 54 g/day" },
-              { color: t.coral, label: "Carbs:", val: "(3840 − 572 − 1008) ÷ 4 = 565 g/day" },
+              { color: t.blue,  label: "Protein:",  val: "75 × 1.9 = 142.5 ≈ 143 g/day" },
+              { color: t.amber, label: "Fat:",      val: "160 × 0.7 = 112 g/day" },
+              { color: t.teal,  label: "Fiber:",    val: "(3840÷1000) × 14 = 53.76 ≈ 54 g/day" },
+              { color: t.coral, label: "Carbs:",    val: "(3840 − 572 − 1008) ÷ 4 = 565 g/day" },
               { color: t.green, label: "Note:", val: "Goal weight used as 75 kg (midpoint of 70–80 kg target range)", special: true },
             ].map(f => (
-              <div key={f.label} style={{
-                background: f.special ? t.greenBg : t.surfaceAlt,
-                border: `1px solid ${t.borderLight}`,
-                borderRadius: 8, padding: "10px 13px"
-              }}>
+              <div key={f.label} style={{ background: f.special ? t.greenBg : t.surfaceAlt, border: `1px solid ${t.borderLight}`, borderRadius: 8, padding: "10px 13px" }}>
                 <strong style={{ color: f.color }}>{f.label}</strong> {f.val}
               </div>
             ))}
           </div>
         </SectionCard>
 
-        {/* Drinks */}
+        {/* ── Drinks ────────────────────────────────────────────────── */}
         <SectionCard icon="💧" title="Daily Drink Routine" t={t}>
-          <div style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
-            gap: 12
-          }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12 }}>
             {DRINK_ROUTINE.map(d => (
-              <div key={d.drink} style={{
-                background: t.surfaceAlt, borderRadius: 10, padding: "13px 14px",
-                border: `1px solid ${t.borderLight}`,
-              }}>
-                <div style={{ fontSize: 10.5, fontWeight: 700, color: t.green, textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 7 }}>
-                  {d.time}
-                </div>
+              <div key={d.drink} style={{ background: t.surfaceAlt, borderRadius: 10, padding: "13px 14px", border: `1px solid ${t.borderLight}` }}>
+                <div style={{ fontSize: 10.5, fontWeight: 700, color: t.green, textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 7 }}>{d.time}</div>
                 <div style={{ fontSize: 15, marginBottom: 4 }}>{d.icon} <strong style={{ color: t.text, fontSize: 13 }}>{d.drink}</strong></div>
                 <div style={{ fontSize: 12, color: t.textMuted, lineHeight: 1.6 }}>{d.note}</div>
               </div>
@@ -556,41 +685,26 @@ export default function DietPlanApp() {
           </div>
         </SectionCard>
 
-        {/* Meal Plan */}
-        <div style={{
-          background: t.surface, border: `1px solid ${t.border}`,
-          borderRadius: 14, marginBottom: "1.5rem", overflow: "hidden",
-          boxShadow: t.shadow,
-        }}>
-          <div style={{
-            display: "flex", alignItems: "center", gap: 10,
-            padding: "14px 20px", borderBottom: `1px solid ${t.borderLight}`,
-            background: t.surfaceAlt,
-          }}>
+        {/* ── Meal Plan ─────────────────────────────────────────────── */}
+        <div style={{ background: t.surface, border: `1px solid ${t.border}`, borderRadius: 14, marginBottom: "1.5rem", overflow: "hidden", boxShadow: t.shadow }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "14px 20px", borderBottom: `1px solid ${t.borderLight}`, background: t.surfaceAlt }}>
             <span style={{ fontSize: 20 }}>📅</span>
             <h2 style={{ fontSize: 15, fontWeight: 700, color: t.text, margin: 0 }}>30-Day Meal Plan</h2>
           </div>
-          {/* Week tabs */}
-          <div style={{
-            display: "flex", gap: 6, padding: "14px 20px 0",
-            overflowX: "auto",
-          }}>
+          <div style={{ display: "flex", gap: 6, padding: "14px 20px 0", overflowX: "auto" }}>
             {WEEKS.map(w => (
               <button
                 key={w.num}
                 onClick={() => setActiveWeek(w.num)}
                 style={{
-                  padding: "7px 18px", borderRadius: 30, fontSize: 13,
-                  fontWeight: 600, cursor: "pointer", whiteSpace: "nowrap",
+                  padding: "7px 18px", borderRadius: 30, fontSize: 13, fontWeight: 600,
+                  cursor: "pointer", whiteSpace: "nowrap",
                   border: `1px solid ${activeWeek === w.num ? t.green : t.border}`,
                   background: activeWeek === w.num ? t.green : "transparent",
                   color: activeWeek === w.num ? "#fff" : t.textMuted,
-                  fontFamily: "inherit",
-                  transition: "all 0.2s",
+                  fontFamily: "inherit", transition: "all 0.2s", WebkitAppearance: "none",
                 }}
-              >
-                {w.label}
-              </button>
+              >{w.label}</button>
             ))}
           </div>
           <div style={{ padding: "14px 20px", display: "flex", flexDirection: "column", gap: 10 }}>
@@ -598,35 +712,22 @@ export default function DietPlanApp() {
           </div>
         </div>
 
-        {/* Additional Items */}
+        {/* ── Shopping Items ────────────────────────────────────────── */}
         <SectionCard icon="🛒" title="Recommended Additional Items" t={t}>
-          <p style={{ fontSize: 13, color: t.textMuted, marginBottom: 12 }}>
-            Add these to your shopping list for a complete, balanced diet:
-          </p>
+          <p style={{ fontSize: 13, color: t.textMuted, marginBottom: 12 }}>Add these to your shopping list for a complete, balanced diet:</p>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 7 }}>
             {ADD_ITEMS.map(item => (
-              <span key={item} style={{
-                fontSize: 12.5, background: t.tealBg, color: t.teal,
-                borderRadius: 20, padding: "4px 12px",
-                border: `1px solid ${dark ? "#1a3a2e" : "#b0dfd0"}`,
-                fontWeight: 500,
-              }}>{item}</span>
+              <span key={item} style={{ fontSize: 12.5, background: t.tealBg, color: t.teal, borderRadius: 20, padding: "4px 12px", border: `1px solid ${dark ? "#1a3a2e" : "#b0dfd0"}`, fontWeight: 500 }}>{item}</span>
             ))}
           </div>
         </SectionCard>
 
-        {/* Tips */}
+        {/* ── Tips ──────────────────────────────────────────────────── */}
         <SectionCard icon="💡" title="Guidelines & Tips" t={t}>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 12 }}>
             {TIPS.map(tip => (
-              <div key={tip.title} style={{
-                background: t.surfaceAlt, borderRadius: 10, padding: "13px 14px",
-                border: `1px solid ${t.borderLight}`,
-              }}>
-                <h3 style={{
-                  fontSize: 13, fontWeight: 700, color: t.text,
-                  marginBottom: 10, display: "flex", alignItems: "center", gap: 7
-                }}>
+              <div key={tip.title} style={{ background: t.surfaceAlt, borderRadius: 10, padding: "13px 14px", border: `1px solid ${t.borderLight}` }}>
+                <h3 style={{ fontSize: 13, fontWeight: 700, color: t.text, marginBottom: 10, display: "flex", alignItems: "center", gap: 7 }}>
                   <span style={{ fontSize: 16 }}>{tip.icon}</span> {tip.title}
                 </h3>
                 <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "flex", flexDirection: "column", gap: 5 }}>
@@ -642,9 +743,13 @@ export default function DietPlanApp() {
           </div>
         </SectionCard>
 
-        {/* Footer */}
+        {/* ── Footer ────────────────────────────────────────────────── */}
         <div style={{ textAlign: "center", marginTop: "2rem", fontSize: 12, color: t.textSubtle }}>
           🌿 Stay consistent · Stay hydrated · Track your progress weekly
+          <br />
+          <span style={{ fontSize: 11, opacity: 0.6 }}>
+            {isOnline ? "🟢 Online" : "🟠 Offline"} · PWA v1.0
+          </span>
         </div>
       </div>
     </div>
